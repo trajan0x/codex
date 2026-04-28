@@ -16,20 +16,23 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::MigrationDetails;
 use codex_app_server_protocol::PluginsMigration;
 use codex_external_agent_sessions::ExternalAgentSessionMigration as CoreSessionMigration;
+use codex_external_agent_sessions::ExternalAgentSessionSource;
 use codex_external_agent_sessions::ImportedExternalAgentSession;
 use codex_external_agent_sessions::load_session_for_import;
 use codex_protocol::ThreadId;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 #[derive(Clone)]
 pub(crate) struct ExternalAgentConfigApi {
     codex_home: PathBuf,
     migration_service: ExternalAgentConfigService,
+    pending_session_import_sources: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 pub(crate) struct PendingSessionImport {
-    pub(crate) source_path: PathBuf,
     pub(crate) session: ImportedExternalAgentSession,
 }
 
@@ -38,6 +41,7 @@ impl ExternalAgentConfigApi {
         Self {
             migration_service: ExternalAgentConfigService::new(codex_home.clone()),
             codex_home,
+            pending_session_import_sources: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -137,7 +141,7 @@ impl ExternalAgentConfigApi {
                 .collect::<HashSet<_>>()
         };
 
-        let mut pending_session_imports = Vec::new();
+        let mut eligible_sessions = Vec::new();
         for session in sessions {
             let has_been_imported =
                 match has_current_session_been_imported(&self.codex_home, &session.path) {
@@ -160,6 +164,11 @@ impl ExternalAgentConfigApi {
             if has_been_imported {
                 continue;
             }
+            eligible_sessions.push(session);
+        }
+
+        let mut pending_session_imports = Vec::new();
+        for session in eligible_sessions {
             let imported_session = match load_session_for_import(&session.path) {
                 Ok(Some(imported_session)) if imported_session.cwd.is_dir() => imported_session,
                 Ok(Some(_)) | Ok(None) => continue,
@@ -172,8 +181,15 @@ impl ExternalAgentConfigApi {
                     continue;
                 }
             };
+            let Ok(mut pending_sources) = self.pending_session_import_sources.lock() else {
+                tracing::warn!("external agent session import reservation lock poisoned");
+                continue;
+            };
+            if !pending_sources.insert(imported_session.source.path.clone()) {
+                continue;
+            }
+            drop(pending_sources);
             pending_session_imports.push(PendingSessionImport {
-                source_path: session.path,
                 session: imported_session,
             });
         }
@@ -182,16 +198,34 @@ impl ExternalAgentConfigApi {
 
     pub(crate) fn record_imported_session(
         &self,
-        source_path: &std::path::Path,
+        source: &ExternalAgentSessionSource,
         imported_thread_id: ThreadId,
     ) {
-        if let Err(err) = record_imported_session(&self.codex_home, source_path, imported_thread_id)
-        {
+        if let Err(err) = record_imported_session(&self.codex_home, source, imported_thread_id) {
             tracing::warn!(
                 error = %err,
-                path = %source_path.display(),
+                path = %source.path.display(),
                 "external agent session import ledger update failed"
             );
+        }
+        self.release_pending_session_import_source(&source.path);
+    }
+
+    pub(crate) fn release_pending_session_import(&self, source: &ExternalAgentSessionSource) {
+        self.release_pending_session_import_source(&source.path);
+    }
+
+    fn release_pending_session_import_source(&self, source_path: &std::path::Path) {
+        match self.pending_session_import_sources.lock() {
+            Ok(mut pending_sources) => {
+                pending_sources.remove(source_path);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "external agent session import reservation release failed"
+                );
+            }
         }
     }
 

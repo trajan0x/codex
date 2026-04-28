@@ -2687,6 +2687,7 @@ dependencies = [
  "codex-protocol",
  "codex-utils-output-truncation",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

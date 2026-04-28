@@ -1141,17 +1141,40 @@ impl MessageProcessor {
         let pending_session_imports = self
             .external_agent_config_api
             .prepare_pending_session_imports(&params)?;
-        let pending_plugin_imports = self.external_agent_config_api.import(params).await?;
+        let pending_plugin_imports = match self.external_agent_config_api.import(params).await {
+            Ok(pending_plugin_imports) => pending_plugin_imports,
+            Err(err) => {
+                for pending_session_import in &pending_session_imports {
+                    self.external_agent_config_api
+                        .release_pending_session_import(&pending_session_import.session.source);
+                }
+                return Err(err);
+            }
+        };
         if has_plugin_imports {
             self.handle_config_mutation().await;
         }
-        for pending_session_import in pending_session_imports {
-            let imported_thread_id = self
+        let mut pending_session_imports = std::collections::VecDeque::from(pending_session_imports);
+        while let Some(pending_session_import) = pending_session_imports.pop_front() {
+            let source = pending_session_import.session.source.clone();
+            let imported_thread_id = match self
                 .codex_message_processor
                 .import_external_agent_session(pending_session_import.session)
-                .await?;
+                .await
+            {
+                Ok(imported_thread_id) => imported_thread_id,
+                Err(err) => {
+                    self.external_agent_config_api
+                        .release_pending_session_import(&source);
+                    for pending_session_import in pending_session_imports {
+                        self.external_agent_config_api
+                            .release_pending_session_import(&pending_session_import.session.source);
+                    }
+                    return Err(err);
+                }
+            };
             self.external_agent_config_api
-                .record_imported_session(&pending_session_import.source_path, imported_thread_id);
+                .record_imported_session(&source, imported_thread_id);
         }
         self.outgoing
             .send_response(request_id, ExternalAgentConfigImportResponse {})

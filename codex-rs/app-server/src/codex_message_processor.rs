@@ -2445,6 +2445,7 @@ impl CodexMessageProcessor {
             cwd,
             title,
             rollout_items,
+            ..
         } = session;
         let typesafe_overrides = self.build_thread_config_overrides(
             /*model*/ None,

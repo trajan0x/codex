@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 pub use export::load_session_for_import;
 pub use records::SessionSummary;
+pub use records::session_source_from_path;
 pub use records::summarize_session;
 
 const SESSION_TITLE_MAX_LEN: usize = 120;
@@ -21,9 +22,16 @@ pub struct ExternalAgentSessionMigration {
 
 #[derive(Debug, Clone)]
 pub struct ImportedExternalAgentSession {
+    pub source: ExternalAgentSessionSource,
     pub cwd: PathBuf,
     pub title: Option<String>,
     pub rollout_items: Vec<RolloutItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExternalAgentSessionSource {
+    pub path: PathBuf,
+    pub content_sha256: String,
 }
 
 #[derive(Debug, Clone)]

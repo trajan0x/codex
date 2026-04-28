@@ -4,7 +4,7 @@ use crate::MessageRole;
 use crate::records::conversation_messages;
 use crate::records::custom_title_from_records;
 use crate::records::project_root_from_records;
-use crate::records::read_records;
+use crate::records::read_records_with_source;
 use crate::summarize_for_label;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
@@ -22,7 +22,7 @@ use std::io;
 use std::path::Path;
 
 pub fn load_session_for_import(path: &Path) -> io::Result<Option<ImportedExternalAgentSession>> {
-    let records = read_records(path)?;
+    let (source, records) = read_records_with_source(path)?;
     let Some(cwd) = project_root_from_records(&records) else {
         return Ok(None);
     };
@@ -38,6 +38,7 @@ pub fn load_session_for_import(path: &Path) -> io::Result<Option<ImportedExterna
             .map(|message| summarize_for_label(&message.text))
     });
     Ok(Some(ImportedExternalAgentSession {
+        source,
         cwd,
         title,
         rollout_items,

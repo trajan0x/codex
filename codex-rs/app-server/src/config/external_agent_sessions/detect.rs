@@ -91,6 +91,7 @@ fn is_recent_enough(now: i64, latest_timestamp: i64) -> bool {
 mod tests {
     use super::*;
     use crate::config::external_agent_sessions::ledger::record_imported_session;
+    use codex_external_agent_sessions::session_source_from_path;
     use codex_protocol::ThreadId;
     use serde_json::Value as JsonValue;
     use std::path::Path;
@@ -187,8 +188,8 @@ mod tests {
             &[record("user", "hello there", project_root.as_path())],
         );
 
-        record_imported_session(root.path(), &session_path, ThreadId::new())
-            .expect("record import");
+        let source = session_source_from_path(&session_path).expect("source");
+        record_imported_session(root.path(), &source, ThreadId::new()).expect("record import");
 
         assert!(
             detect_recent_sessions(&external_agent_home, root.path())
@@ -208,8 +209,8 @@ mod tests {
             "session.jsonl",
             &[record("user", "hello there", project_root.as_path())],
         );
-        record_imported_session(root.path(), &session_path, ThreadId::new())
-            .expect("record import");
+        let source = session_source_from_path(&session_path).expect("source");
+        record_imported_session(root.path(), &source, ThreadId::new()).expect("record import");
 
         std::fs::write(
             &session_path,

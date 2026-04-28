@@ -1,9 +1,12 @@
 use crate::ConversationMessage;
 use crate::ExternalAgentSessionMigration;
+use crate::ExternalAgentSessionSource;
 use crate::MessageRole;
 use crate::summarize_for_label;
 use crate::truncate;
 use serde_json::Value as JsonValue;
+use sha2::Digest;
+use sha2::Sha256;
 use std::fs::File;
 use std::io;
 use std::io::BufRead;
@@ -86,24 +89,39 @@ pub(super) fn custom_title_from_records(records: &[JsonValue]) -> Option<String>
         .map(ToOwned::to_owned)
 }
 
-pub(super) fn read_records(path: &Path) -> io::Result<Vec<JsonValue>> {
-    let file = File::open(path)?;
-    let reader = BufReader::new(file);
-    let mut records = Vec::new();
-    for line in reader.lines() {
-        let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<JsonValue>(trimmed) else {
-            continue;
-        };
-        if value.is_object() {
-            records.push(value);
-        }
-    }
-    Ok(records)
+pub(super) fn read_records_with_source(
+    path: &Path,
+) -> io::Result<(ExternalAgentSessionSource, Vec<JsonValue>)> {
+    let source_path = std::fs::canonicalize(path)?;
+    let contents = std::fs::read(&source_path)?;
+    let content_sha256 = format!("{:x}", Sha256::digest(&contents));
+    let raw = std::str::from_utf8(&contents).map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid utf-8 external agent session: {err}"),
+        )
+    })?;
+    Ok((
+        ExternalAgentSessionSource {
+            path: source_path,
+            content_sha256,
+        },
+        raw.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_str::<JsonValue>(line).ok())
+            .filter(JsonValue::is_object)
+            .collect(),
+    ))
+}
+
+pub fn session_source_from_path(path: &Path) -> io::Result<ExternalAgentSessionSource> {
+    let source_path = std::fs::canonicalize(path)?;
+    let contents = std::fs::read(&source_path)?;
+    Ok(ExternalAgentSessionSource {
+        path: source_path,
+        content_sha256: format!("{:x}", Sha256::digest(contents)),
+    })
 }
 
 pub(super) fn project_root_from_records(records: &[JsonValue]) -> Option<PathBuf> {
