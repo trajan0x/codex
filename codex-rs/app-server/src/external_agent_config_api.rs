@@ -137,6 +137,7 @@ impl ExternalAgentConfigApi {
                 .collect::<HashSet<_>>()
         };
 
+        let mut pending_session_paths = HashSet::new();
         let mut pending_session_imports = Vec::new();
         for session in sessions {
             let has_been_imported =
@@ -158,6 +159,12 @@ impl ExternalAgentConfigApi {
                 )));
             }
             if has_been_imported {
+                continue;
+            }
+            let Ok(source_path) = std::fs::canonicalize(&session.path) else {
+                continue;
+            };
+            if !pending_session_paths.insert(source_path) {
                 continue;
             }
             let imported_session = match load_session_for_import(&session.path) {
